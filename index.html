@@ -85,7 +85,6 @@ nav button.on{color:var(--ac)}
     <div class="w"><label id="lv">Valor (R$)</label><input id="fv" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00"></div>
     <div><label>Data</label><input id="fd" type="date"></div>
     <div><label>Categoria</label><select id="fc"></select></div>
-    <div id="bs" class="w"><label>Subcategoria</label><select id="fs"></select></div>
     <div><label>Modalidade</label><select id="fm"></select></div>
     <div><label>Banco</label><select id="fb"></select></div>
     <div id="bp" class="hid w"><label>Parcelas</label><select id="fp"></select></div>
@@ -117,6 +116,8 @@ nav button.on{color:var(--ac)}
   <div class="card"><h2>Despesas por categoria</h2><div id="d-cat"></div></div>
   <div class="card"><h2>Por banco</h2><div id="d-banco"></div></div>
   <div class="card"><h2>Por modalidade</h2><div id="d-mod"></div></div>
+  <div class="card"><h2>Evolução (12 meses)</h2><div id="d-ln"></div>
+   <div style="display:flex;gap:14px;font-size:12px;margin-top:8px"><span class="in">● Receitas</span><span class="out">● Despesas</span></div></div>
   <div class="card"><h2>Últimos 6 meses</h2><div class="chart" id="d-ch"></div>
    <div style="display:flex;gap:14px;font-size:12px;margin-top:8px"><span class="in">■ Receitas</span><span class="out">■ Despesas</span></div></div>
   <div class="card"><h2>Lançamentos</h2><div id="d-ls"></div></div>
@@ -127,9 +128,9 @@ nav button.on{color:var(--ac)}
    <label>O que editar</label>
    <select id="c-tipo">
     <option value="desp">Categorias de despesa</option><option value="rec">Categorias de receita</option>
-    <option value="sub">Subcategorias</option><option value="bancos">Bancos</option><option value="mods">Modalidades</option>
+    <option value="bancos">Bancos</option><option value="mods">Modalidades</option>
    </select>
-   <div id="c-wrap" class="hid" style="margin-top:10px"><label>Categoria</label><select id="c-cat"></select></div>
+   
    <div class="chips" id="c-chips"></div>
    <div class="add"><input id="c-new" type="text" placeholder="Novo item"><button class="btn s" id="c-add" type="button">Adicionar</button></div>
    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;gap:8px">
@@ -227,10 +228,8 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 
 /* ---------- Lançar ---------- */
 function cats(){return tipo==='despesa'?Object.keys(cfg.desp):cfg.rec}
-function fillSubs(){const c=$('fc').value;opts($('fs'),[...(cfg.desp[c]||[]),'Outros - '+c])}
 function fillForm(){
   const c=$('fc').value;opts($('fc'),cats());if(cats().includes(c))$('fc').value=c;
-  $('bs').classList.toggle('hid',tipo!=='despesa');if(tipo==='despesa')fillSubs();
   const m=$('fm').value;opts($('fm'),cfg.mods);if(cfg.mods.includes(m))$('fm').value=m;
   const b=$('fb').value;opts($('fb'),cfg.bancos);if(cfg.bancos.includes(b))$('fb').value=b;
   if(!$('fp').options.length)opts($('fp'),Array.from({length:24},(_,i)=>String(i+1)));
@@ -239,7 +238,7 @@ function fillForm(){
 function parc(){const cr=$('fm').value==='Crédito'&&tipo==='despesa';$('bp').classList.toggle('hid',!cr);if(!cr)$('fp').value='1';$('lv').textContent=cr?'Valor total (R$)':'Valor (R$)'}
 function setTipo(t){tipo=t;$('sd').classList.toggle('on',t==='despesa');$('sr').classList.toggle('on',t==='receita');fillForm()}
 $('sd').onclick=()=>setTipo('despesa');$('sr').onclick=()=>setTipo('receita');
-$('fc').onchange=()=>{if(tipo==='despesa')fillSubs()};$('fm').onchange=parc;
+$('fm').onchange=parc;
 $('fd').value=today();
 
 $('sv').onclick=async()=>{
@@ -253,7 +252,7 @@ $('sv').onclick=async()=>{
   for(let i=0;i<n;i++){
     const v=(i===n-1?cents-base*(n-1):base)/100;
     b.set(doc(collection(db,'users',uid,'lancamentos')),{
-      data:addM(data,i),tipo,categoria:$('fc').value,subcategoria:tipo==='despesa'?$('fs').value:'',
+      data:addM(data,i),tipo,categoria:$('fc').value,
       local:$('fl').value.trim(),valor:v,modalidade:$('fm').value,banco:$('fb').value,
       descricao:$('fx').value.trim(),parcela:n>1?(i+1)+'/'+n:''
     });
@@ -297,6 +296,23 @@ function donut(box,map){
     r.append(d,el('span',null,k+' · '+Math.round(v/tot*100)+'%'),el('b',null,brl(v)));lg.appendChild(r)});
   w.append(ring,lg);box.appendChild(w);
 }
+function line(box,dt){
+  box.textContent='';const NS='http://www.w3.org/2000/svg',W=320,H=150,L=10,R=10,T=14,B=22,n=dt.length;
+  const mx=Math.max(1,...dt.flatMap(x=>[x.r,x.d]));
+  const X=i=>L+i*(W-L-R)/(n-1),Y=v=>T+(1-v/mx)*(H-T-B);
+  const sv=document.createElementNS(NS,'svg');sv.setAttribute('viewBox','0 0 '+W+' '+H);sv.style.width='100%';
+  const mk=(t,a)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);sv.appendChild(e);return e};
+  [0,.5,1].forEach(f=>{const y=T+f*(H-T-B);mk('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'#212428','stroke-width':1})});
+  [['r','#3ddc97'],['d','#ff6b5b']].forEach(([k,c])=>{
+    const pts=dt.map((x,i)=>X(i)+','+Y(x[k])).join(' ');
+    mk('polygon',{points:X(0)+','+(H-B)+' '+pts+' '+X(n-1)+','+(H-B),fill:c,'fill-opacity':.08});
+    mk('polyline',{points:pts,fill:'none',stroke:c,'stroke-width':2.5,'stroke-linejoin':'round','stroke-linecap':'round'});
+    dt.forEach((x,i)=>{const e=mk('circle',{cx:X(i),cy:Y(x[k]),r:i===n-1?4:2.5,fill:c});const t=document.createElementNS(NS,'title');t.textContent=x.k+': '+brl(x[k]);e.appendChild(t)});
+  });
+  dt.forEach((x,i)=>{if(i%2!==(n-1)%2)return;const t=mk('text',{x:X(i),y:H-6,'text-anchor':'middle','font-size':9,fill:'#8b929a'});
+    t.textContent=new Date(+x.k.slice(0,4),+x.k.slice(5)-1,1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','')});
+  box.appendChild(sv);
+}
 function renderDash(){
   const match=i=>(!F.tipo||i.tipo===F.tipo)&&(!F.cat||i.categoria===F.cat)&&(!F.banco||i.banco===F.banco)&&(!F.mod||i.modalidade===F.mod);
   const base=items.filter(match);
@@ -314,11 +330,13 @@ function renderDash(){
     const a=el('i');a.style.height=(x.r/mx*100)+'%';a.style.background='var(--in)';
     const b=el('i');b.style.height=(x.d/mx*100)+'%';b.style.background='var(--out)';p.append(a,b);
     c.append(p,el('small',null,new Date(+x.k.slice(0,4),+x.k.slice(5)-1,1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','')));ch.appendChild(c)});
+  const d12=[11,10,9,8,7,6,5,4,3,2,1,0].map(n=>{const k=shift(end,-n),l=base.filter(i=>(i.data||'').startsWith(k));return{k,r:sumBy(l,'receita'),d:sumBy(l,'despesa')}});
+  line($('d-ln'),d12);
   const ls=$('d-ls');ls.textContent='';
   if(!L.length)ls.appendChild(el('div','empty','Nenhum lançamento.'));
   L.slice().sort((a,b)=>(b.data||'').localeCompare(a.data||'')).forEach(i=>{
     const row=el('div','row'),m=el('div','m');
-    const sub=[i.data.split('-').reverse().join('/'),i.categoria+(i.subcategoria?' › '+i.subcategoria:''),i.banco,i.modalidade+(i.parcela?' '+i.parcela:'')].filter(Boolean).join(' · ');
+    const sub=[i.data.split('-').reverse().join('/'),i.categoria,i.banco,i.modalidade+(i.parcela?' '+i.parcela:'')].filter(Boolean).join(' · ');
     m.append(el('div',null,i.local||i.descricao||i.categoria),el('small',null,sub));
     const v=el('b',i.tipo==='receita'?'in':'out',(i.tipo==='receita'?'+ ':'− ')+brl(i.valor));
     const x=el('button','x','×');x.type='button';x.setAttribute('aria-label','Excluir');
@@ -328,11 +346,8 @@ function renderDash(){
 
 /* ---------- Cadastros ---------- */
 function curList(){const t=$('c-tipo').value;
-  if(t==='desp')return Object.keys(cfg.desp);if(t==='rec')return cfg.rec;
-  if(t==='sub')return cfg.desp[$('c-cat').value]||[];return cfg[t]}
+  if(t==='desp')return Object.keys(cfg.desp);if(t==='rec')return cfg.rec;return cfg[t]}
 function renderCad(){
-  const t=$('c-tipo').value;$('c-wrap').classList.toggle('hid',t!=='sub');
-  if(t==='sub'){const c=$('c-cat').value;opts($('c-cat'),Object.keys(cfg.desp));if(cfg.desp[c])$('c-cat').value=c}
   const box=$('c-chips');box.textContent='';
   curList().forEach(name=>{const c=el('span','chip',name);const x=el('button','x','×');x.type='button';x.onclick=()=>edit('del',name);c.appendChild(x);box.appendChild(c)});
 }
@@ -342,17 +357,15 @@ function edit(op,name){
   if(op==='add'){
     if(!name)return;
     if(t==='desp'){if(!cfg.desp[name])cfg.desp[name]=[]}
-    else if(t==='sub'){const l=cfg.desp[$('c-cat').value];if(l&&!l.includes(name))l.push(name)}
     else{const l=cfg[t];if(!l.includes(name))l.push(name)}
   }else{
     if(!confirm('Remover "'+name+'" da lista?'))return;
     if(t==='desp')delete cfg.desp[name];
-    else if(t==='sub'){const l=cfg.desp[$('c-cat').value];l.splice(l.indexOf(name),1)}
     else cfg[t]=cfg[t].filter(x=>x!==name);
   }
   renderCad();fillForm();fillFilters();save();
 }
-$('c-tipo').onchange=renderCad;$('c-cat').onchange=renderCad;
+$('c-tipo').onchange=renderCad;
 $('c-add').onclick=()=>{const v=$('c-new').value.trim();$('c-new').value='';edit('add',v)};
 $('c-new').onkeydown=e=>{if(e.key==='Enter')$('c-add').click()};
 
