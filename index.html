@@ -60,6 +60,11 @@ nav button.on{color:var(--ac)}
 .empty,#msg{color:var(--mut);font-size:14px}
 #msg{text-align:center;padding:8px}.err{color:var(--out)}
 .hid{display:none!important}
+.mod{position:fixed;inset:0;background:rgba(0,0,0,.7);display:grid;place-items:center;z-index:50;padding:20px}
+.mb{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:18px;width:100%;max-width:360px;display:grid;gap:10px}
+.mb p{margin:0;color:var(--mut)}
+.mb .btn.s{width:100%;margin:0;height:46px}
+.mb .btn.danger{background:var(--out);color:#1a0603}.mb .btn.ghost{background:var(--card2);color:var(--tx)}
 .chips2{display:flex;flex-wrap:wrap;gap:8px}
 .pill{height:38px;padding:0 14px;border-radius:19px;border:1px solid var(--bd);background:var(--card2);color:var(--mut);font-weight:600}
 .pill.on{background:var(--ac);color:#04130c;border-color:var(--ac)}
@@ -122,8 +127,9 @@ input[type=file]{height:auto;padding:10px;font-size:14px}
 
  <section id="t-dash" class="hid">
   <div class="card"><h2>Filtros</h2>
+   <div class="seg" style="margin-bottom:12px"><button id="vm" class="n on" type="button">Mensal</button><button id="va" class="n" type="button">Anual</button></div>
    <div class="g2">
-    <div><label>Mês</label><input id="k-mes" type="month"></div>
+    <div id="k-wm"><label>Mês</label><input id="k-mes" type="month"></div><div id="k-wa" class="hid"><label>Ano</label><select id="k-ano"></select></div>
     <div><label>Tipo</label><select id="k-tipo"></select></div>
     <div><label>Categoria</label><select id="k-cat"></select></div>
     <div><label>Banco</label><select id="k-banco"></select></div>
@@ -139,9 +145,9 @@ input[type=file]{height:auto;padding:10px;font-size:14px}
   <div class="card"><h2>Despesas por categoria</h2><div id="d-cat"></div></div>
   <div class="card"><h2>Por banco</h2><div id="d-banco"></div></div>
   <div class="card"><h2>Por modalidade</h2><div id="d-mod"></div></div>
-  <div class="card"><h2>Evolução (12 meses)</h2><div id="d-ln"></div>
+  <div class="card"><h2 id="d-lt">Evolução (12 meses)</h2><div id="d-ln"></div>
    <div style="display:flex;gap:14px;font-size:12px;margin-top:8px"><span class="in">● Receitas</span><span class="out">● Despesas</span></div></div>
-  <div class="card"><h2>Últimos 6 meses</h2><div class="chart" id="d-ch"></div>
+  <div class="card"><h2 id="d-bt">Últimos 6 meses</h2><div class="chart" id="d-ch"></div>
    <div style="display:flex;gap:14px;font-size:12px;margin-top:8px"><span class="in">■ Receitas</span><span class="out">■ Despesas</span></div></div>
   <div class="card"><h2>Lançamentos</h2><div id="d-ls"></div></div>
  </section>
@@ -240,7 +246,7 @@ const DEF={
 };
 
 let app,auth,db,uid,cfg=JSON.parse(JSON.stringify(DEF)),items=[],tipo='despesa',unsubs=[];
-const F={mes:today().slice(0,7),tipo:'',cat:'',banco:'',mod:''};
+const F={mes:today().slice(0,7),tipo:'',cat:'',banco:'',mod:'',vis:'mes',ano:new Date().getFullYear()};
 let split={chips:new Set(),mode:'igual',vals:{}},acs=[];const openP=new Set();
 
 function msg(t,err){const m=$('msg');m.textContent=t||'';m.className=err?'err':'';m.style.display=t?'block':'none'}
@@ -304,12 +310,13 @@ $('sv').onclick=async()=>{
   const cents=Math.round(total*100),base=Math.floor(cents/n);
   const q=tipo==='despesa'?$('fq').value:'Eu',dv=tipo==='despesa'?calcDiv(total):null;
   if(dv&&dv.Eu<0){fe.textContent='A soma das partes passa do total.';fe.className='err';return}
+  const grupo=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   const b=writeBatch(db);
   for(let i=0;i<n;i++){
     const v=(i===n-1?cents-base*(n-1):base)/100;
     b.set(doc(collection(db,'users',uid,'lancamentos')),{
       data:addM(data,i),tipo,categoria:$('fc').value,
-      local:$('fl').value.trim(),valor:v,modalidade:$('fm').value,banco:q==='Eu'?$('fb').value:'',descricao:$('fx').value.trim(),parcela:n>1?(i+1)+'/'+n:'',pagoPor:q==='Eu'?'':q,...(dv?{div:scaleDiv(dv,v,total)}:{})
+      local:$('fl').value.trim(),valor:v,modalidade:$('fm').value,banco:q==='Eu'?$('fb').value:'',descricao:$('fx').value.trim(),parcela:n>1?(i+1)+'/'+n:'',pagoPor:q==='Eu'?'':q,...(dv?{div:scaleDiv(dv,v,total)}:{}),...(n>1?{grupo}:{})
     });
   }
   $('sv').disabled=true;
@@ -360,11 +367,18 @@ function fillFilters(){
   opts($('k-banco'),[...new Set([...cfg.bancos,...u('banco')])],'Todos');
   opts($('k-mod'),[...new Set([...cfg.mods,...u('modalidade')])],'Todas');
   $('k-tipo').value=keep.tipo;$('k-cat').value=keep.cat;$('k-banco').value=keep.banco;$('k-mod').value=keep.mod;
-  $('k-mes').value=F.mes;
+  $('k-mes').value=F.mes;fillAno();
 }
 ['tipo','cat','banco','mod'].forEach(k=>$('k-'+k).onchange=e=>{F[k]=e.target.value;renderDash()});
 $('k-mes').onchange=e=>{F.mes=e.target.value;renderDash()};
 $('kc').onclick=()=>{F.mes='';$('k-mes').value='';renderDash()};
+function fillAno(){const y0=new Date().getFullYear(),ys=new Set([F.ano]);for(let y=y0-3;y<=y0+5;y++)ys.add(y);
+  items.forEach(i=>{const y=parseInt((i.data||'').slice(0,4));if(y)ys.add(y)});
+  opts($('k-ano'),[...ys].sort((a,b)=>a-b).map(String));$('k-ano').value=String(F.ano)}
+function setVis(v){F.vis=v;$('vm').classList.toggle('on',v==='mes');$('va').classList.toggle('on',v==='ano');
+  $('k-wm').classList.toggle('hid',v==='ano');$('k-wa').classList.toggle('hid',v!=='ano');$('kc').classList.toggle('hid',v==='ano');renderDash()}
+$('vm').onclick=()=>setVis('mes');$('va').onclick=()=>setVis('ano');
+$('k-ano').onchange=e=>{F.ano=+e.target.value;renderDash()};
 
 const sumBy=(l,t)=>l.filter(i=>i.tipo===t).reduce((a,i)=>a+mine(i),0);
 function bars(box,map){
@@ -397,28 +411,29 @@ function line(box,dt){
     mk('polyline',{points:pts,fill:'none',stroke:c,'stroke-width':2.5,'stroke-linejoin':'round','stroke-linecap':'round'});
     dt.forEach((x,i)=>{const e=mk('circle',{cx:X(i),cy:Y(x[k]),r:i===n-1?4:2.5,fill:c});const t=document.createElementNS(NS,'title');t.textContent=x.k+': '+brl(x[k]);e.appendChild(t)});
   });
-  dt.forEach((x,i)=>{if(i%2!==(n-1)%2)return;const t=mk('text',{x:X(i),y:H-6,'text-anchor':'middle','font-size':9,fill:'#8b929a'});
+  dt.forEach((x,i)=>{if(n>12&&i%2!==(n-1)%2)return;const t=mk('text',{x:X(i),y:H-6,'text-anchor':'middle','font-size':9,fill:'#8b929a'});
     t.textContent=new Date(+x.k.slice(0,4),+x.k.slice(5)-1,1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','')});
   box.appendChild(sv);
 }
 function renderDash(){
   const match=i=>(!F.tipo||i.tipo===F.tipo)&&(!F.cat||i.categoria===F.cat)&&(!F.banco||i.banco===F.banco)&&(!F.mod||i.modalidade===F.mod);
   const base=items.filter(match);
-  const L=base.filter(i=>!F.mes||(i.data||'').startsWith(F.mes));
+  const per=F.vis==='ano'?String(F.ano):F.mes,L=base.filter(i=>!per||(i.data||'').startsWith(per));
+  $('d-lt').textContent=F.vis==='ano'?'Evolução em '+F.ano:'Evolução (12 meses)';$('d-bt').textContent=F.vis==='ano'?'Por mês em '+F.ano:'Últimos 6 meses';
   const r=sumBy(L,'receita'),d=sumBy(L,'despesa');
   $('d-re').textContent=brl(r);$('d-de').textContent=brl(d);
   const s=$('d-sa');s.textContent=brl(r-d);s.className=r-d<0?'out':'in';
   const D=L.filter(i=>i.tipo==='despesa'),agg=k=>D.reduce((a,i)=>(a[i[k]||'—']=(a[i[k]||'—']||0)+mine(i),a),{});
   donut($('d-cat'),agg('categoria'));bars($('d-banco'),agg('banco'));bars($('d-mod'),agg('modalidade'));
   const ch=$('d-ch');ch.textContent='';const end=F.mes||today().slice(0,7);
-  const ks=[5,4,3,2,1,0].map(n=>shift(end,-n));
+  const yr=Array.from({length:12},(_,m)=>F.ano+'-'+pad(m+1)),ks=F.vis==='ano'?yr:[5,4,3,2,1,0].map(n=>shift(end,-n));
   const dt=ks.map(k=>{const l=base.filter(i=>(i.data||'').startsWith(k));return{k,r:sumBy(l,'receita'),d:sumBy(l,'despesa')}});
   const mx=Math.max(1,...dt.flatMap(x=>[x.r,x.d]));
   dt.forEach(x=>{const c=el('div','c'),p=el('div','p');
     const a=el('i');a.style.height=(x.r/mx*100)+'%';a.style.background='var(--in)';
     const b=el('i');b.style.height=(x.d/mx*100)+'%';b.style.background='var(--out)';p.append(a,b);
     c.append(p,el('small',null,new Date(+x.k.slice(0,4),+x.k.slice(5)-1,1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','')));ch.appendChild(c)});
-  const d12=[11,10,9,8,7,6,5,4,3,2,1,0].map(n=>{const k=shift(end,-n),l=base.filter(i=>(i.data||'').startsWith(k));return{k,r:sumBy(l,'receita'),d:sumBy(l,'despesa')}});
+  const k12=F.vis==='ano'?yr:[11,10,9,8,7,6,5,4,3,2,1,0].map(n=>shift(end,-n)),d12=k12.map(k=>{const l=base.filter(i=>(i.data||'').startsWith(k));return{k,r:sumBy(l,'receita'),d:sumBy(l,'despesa')}});
   line($('d-ln'),d12);
   const ls=$('d-ls');ls.textContent='';
   if(!L.length)ls.appendChild(el('div','empty','Nenhum lançamento.'));
@@ -428,7 +443,7 @@ function renderDash(){
     m.append(el('div',null,i.local||i.descricao||i.categoria),el('small',null,sub));
     const v=el('b',i.tipo==='receita'?'in':'out',(i.tipo==='receita'?'+ ':'− ')+brl(mine(i)));
     const x=el('button','x','×');x.type='button';x.setAttribute('aria-label','Excluir');
-    x.onclick=async()=>{if(!confirm('Excluir este lançamento?'))return;try{await deleteDoc(doc(db,'users',uid,'lancamentos',i.id))}catch(e){msg('Não foi possível excluir.',true)}};
+    x.onclick=()=>delLan(i);
     row.append(m,v,x);ls.appendChild(row)});
 }
 
@@ -458,12 +473,28 @@ $('c-tipo').onchange=renderCad;
 $('c-add').onclick=()=>{const v=$('c-new').value.trim();$('c-new').value='';edit('add',v)};
 $('c-new').onkeydown=e=>{if(e.key==='Enter')$('c-add').click()};
 
+/* ---------- Excluir (com parcelas) ---------- */
+function sibsOf(i){
+  const m=(i.parcela||'').match(/^(\d+)\/(\d+)$/);if(!m)return[];const idx=+m[1],tot=+m[2];
+  return items.filter(j=>{if(j.id===i.id||!j.parcela)return false;
+    if(i.grupo||j.grupo)return i.grupo===j.grupo;
+    const n=j.parcela.match(/^(\d+)\/(\d+)$/);if(!n||+n[2]!==tot)return false;
+    return j.local===i.local&&j.categoria===i.categoria&&j.banco===i.banco&&j.modalidade===i.modalidade&&(j.pagoPor||'')===(i.pagoPor||'')&&(j.descricao||'')===(i.descricao||'')&&Math.abs(j.valor-i.valor)<=0.01*tot&&j.data.slice(0,7)===shift(i.data.slice(0,7),+n[1]-idx)})}
+function ask(title,text,btns){return new Promise(res=>{const o=el('div','mod'),b=el('div','mb');b.append(el('b',null,title),el('p',null,text));
+  btns.forEach(([t,v,c])=>{const x=el('button','btn s '+(c||''),t);x.type='button';x.onclick=()=>{o.remove();res(v)};b.appendChild(x)});o.appendChild(b);document.body.appendChild(o)})}
+async function delLan(i){
+  const sb=sibsOf(i);let ids=[i.id];
+  if(sb.length){const r=await ask('Excluir lançamento','Encontrei '+(sb.length+1)+' parcelas desta compra. O que deseja excluir?',[['Só esta parcela','one'],['Todas as '+(sb.length+1)+' parcelas','all','danger'],['Cancelar',null,'ghost']]);
+    if(!r)return;if(r==='all')ids=[i.id,...sb.map(j=>j.id)]}
+  else if(!confirm('Excluir este lançamento?'))return;
+  try{const b=writeBatch(db);ids.forEach(id=>b.delete(doc(db,'users',uid,'lancamentos',id)));await b.commit()}catch(e){msg('Não foi possível excluir.',true)}}
+
 /* ---------- Acertos ---------- */
 function events(n,items,acs){
   const ev=[];
   items.forEach(i=>{if(i.tipo!=='despesa'||!i.div)return;const d=i.div,t=i.local||i.descricao||i.categoria;
-    if(!i.pagoPor&&typeof d[n]==='number'&&d[n]>0)ev.push({data:i.data,t,s:'Você pagou '+brl(i.valor)+' · parte de '+n+' '+brl(d[n]),dl:d[n]});
-    else if(i.pagoPor===n&&typeof d.Eu==='number'&&d.Eu>0)ev.push({data:i.data,t,s:n+' pagou '+brl(i.valor)+' · sua parte '+brl(d.Eu),dl:-d.Eu})});
+    if(!i.pagoPor&&typeof d[n]==='number'&&d[n]>0)ev.push({data:i.data,t,s:'Você pagou '+brl(i.valor)+' · parte de '+n+' '+brl(d[n])+(i.parcela?' · parcela '+i.parcela:''),dl:d[n],it:i});
+    else if(i.pagoPor===n&&typeof d.Eu==='number'&&d.Eu>0)ev.push({data:i.data,t,s:n+' pagou '+brl(i.valor)+' · sua parte '+brl(d.Eu)+(i.parcela?' · parcela '+i.parcela:''),dl:-d.Eu,it:i})});
   acs.filter(a=>a.pessoa===n).forEach(a=>ev.push({data:a.data,t:a.tipo==='recebi'?'Você recebeu de '+n:'Você pagou a '+n,s:'Acerto',dl:a.tipo==='recebi'?-a.valor:a.valor,ac:a.id}));
   ev.sort((a,b)=>a.data.localeCompare(b.data));let run=0;ev.forEach(e=>{run=Math.round((run+e.dl)*100)/100;e.run=run});
   return{bal:run,ev}}
@@ -488,6 +519,7 @@ function renderAce(){
         const v=el('div','rt');v.append(el('b',e.dl>0?'in':'out',(e.dl>0?'+ ':'− ')+brl(Math.abs(e.dl))),el('small',null,'saldo '+brl(e.run)));
         row.append(m,v);
         if(e.ac){const x=el('button','x','×');x.type='button';x.onclick=async()=>{if(!confirm('Excluir este acerto?'))return;try{await deleteDoc(doc(db,'users',uid,'acertos',e.ac))}catch(_){msg('Não foi possível excluir.',true)}};row.appendChild(x)}
+        if(e.it){const x=el('button','x','×');x.type='button';x.onclick=()=>delLan(e.it);row.appendChild(x)}
         lst.appendChild(row)});
       card.appendChild(lst);
       if(bal!==0||ev.length){
