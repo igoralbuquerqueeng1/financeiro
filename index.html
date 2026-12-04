@@ -60,6 +60,9 @@ nav button.on{color:var(--ac)}
 .empty,#msg{color:var(--mut);font-size:14px}
 #msg{text-align:center;padding:8px}.err{color:var(--out)}
 .hid{display:none!important}
+.ia{grid-column:2/-1;display:flex;gap:8px}.ia select{flex:1;min-width:0}
+.ia .pill{height:38px;font-size:13px;padding:0 12px;white-space:nowrap}
+.ip{grid-column:2/-1;background:var(--card2);border-radius:12px;padding:12px}
 .mod{position:fixed;inset:0;background:rgba(0,0,0,.7);display:grid;place-items:center;z-index:50;padding:20px}
 .mb{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:18px;width:100%;max-width:360px;display:grid;gap:10px}
 .mb p{margin:0;color:var(--mut)}
@@ -598,6 +601,21 @@ function guess(desc,tipo){const t=norm(desc);
 function getParc(d){const m=d.match(/parcela\s*(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/i)||d.match(/(?:^|\s)(\d{1,2})\/(\d{1,2})\s*$/);
   return m&&+m[1]<=+m[2]&&+m[2]>1&&+m[2]<=60?m[1]+'/'+m[2]:''}
 
+function matchDup(rows,banco){
+  const used=new Set(),dd=(a,b)=>Math.abs((Date.parse(a)-Date.parse(b))/864e5),dm=d=>d.split('-').reverse().slice(0,2).join('/');
+  const sim=(a,b)=>{a=norm(a);b=norm(b);if(!a||!b)return false;if(a.includes(b)||b.includes(a))return true;return a.split(/[^a-z0-9]+/).filter(w=>w.length>=4).some(w=>b.includes(w))};
+  const pool=items.filter(i=>!i.pagoPor&&i.banco===banco);
+  const same=(r,i)=>i.tipo===r.tipo&&Math.abs(i.valor-r.valor)<=0.011&&!used.has(i.id);
+  const nm=i=>i.local||i.descricao||i.categoria;
+  rows.forEach(r=>{if(r.flag)return;
+    let i=r.parcela?pool.find(j=>j.parcela===r.parcela&&j.tipo===r.tipo&&Math.abs(j.valor-r.valor)<=0.01*60&&!used.has(j.id)&&sim(r.desc,nm(j))):pool.find(j=>same(r,j)&&dd(j.data,r.data)<=1&&sim(r.desc,nm(j)));
+    if(i){used.add(i.id);r.on=false;r.flag=r.parcela?'parcela já lançada':'já lançado'}});
+  rows.forEach(r=>{if(r.flag)return;
+    const i=pool.find(j=>same(r,j)&&(r.parcela?j.parcela===r.parcela:dd(j.data,r.data)<=3));
+    if(i){used.add(i.id);r.on=false;r.flag='possível duplicado de "'+nm(i)+'" ('+dm(i.data)+')'}});
+  if(imp.kind==='extrato')rows.forEach(r=>{if(r.flag)return;const n=norm(r.desc);
+    const pe=cfg.pessoas.find(x=>norm(x).length>=3&&new RegExp('\\b'+norm(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b').test(n));
+    if(pe){r.on=false;r.flag='talvez acerto com '+pe}})}
 $('i-go').onclick=()=>{
   const t=$('i-txt').value,msgEl=$('i-msg');msgEl.className='';
   if(!t.trim()){msgEl.textContent='Escolha um arquivo ou cole o conteúdo.';msgEl.className='err';return}
@@ -609,32 +627,56 @@ $('i-go').onclick=()=>{
   const banco=$('i-banco').value;
   imp.rows=raw.map(r=>{
     const tipo=Math.sign(r.valor)===purch?'despesa':'receita',n=norm(r.desc),pagFat=/pagamento (de )?fatura|pagto fatura|pag fatura|pagamento recebido|pagamento on.?line/.test(n);
-    const valor=Math.abs(r.valor),dup=items.some(i=>i.data===r.data&&Math.abs(i.valor-valor)<.005&&i.banco===banco&&norm(i.local||'')===n);
+    const valor=Math.abs(r.valor),dup=false;
     const pix=/pix/.test(n);
     return{on:!pagFat&&!dup,data:r.data,desc:r.desc,valor,tipo,cat:guess(r.desc,tipo),
       mod:imp.kind==='fatura'?'Crédito':(pix?'Pix':(tipo==='despesa'?'Débito':'')),parcela:imp.kind==='fatura'?getParc(r.desc):'',
       flag:dup?'já lançado':(pagFat?'pagamento de fatura':'')}});
+  matchDup(imp.rows,banco);
   imp.rows.sort((a,b)=>b.data.localeCompare(a.data));
-  msgEl.textContent=imp.rows.length+' linhas lidas. Confira a prévia abaixo.';$('i-all').checked=true;renderPrev();
+  const nd=imp.rows.filter(r=>/lançad|duplicado|acerto/.test(r.flag)).length;
+  msgEl.textContent=imp.rows.length+' linhas lidas.'+(nd?' '+nd+' parecem já lançadas ou acertos e vieram desmarcadas.':'')+' Confira a prévia abaixo.';$('i-all').checked=true;renderPrev();
 };
 function sumPrev(){const sel=imp.rows.filter(r=>r.on),sm=t=>sel.filter(r=>r.tipo===t).reduce((a,r)=>a+r.valor,0);
   $('i-sum').textContent=sel.length+' selecionados · despesas '+brl(sm('despesa'))+' · receitas '+brl(sm('receita'));
   $('i-ok').textContent='Importar '+sel.length+' lançamentos';$('i-ok').disabled=!sel.length}
+function mkDiv(total,others,mode,vals){const d={};
+  if(mode==='igual'){const each=Math.floor(total*100/(others.length+1))/100;others.forEach(o=>d[o]=each)}
+  else others.forEach(o=>d[o]=Math.round((parseFloat(vals[o])||0)*100)/100);
+  d.Eu=Math.round((total-others.reduce((a,o)=>a+d[o],0))*100)/100;return d}
+function splitPanel(r){
+  r.sp=r.sp||{chips:new Set(),mode:'igual',vals:{}};const sp=r.sp,p=el('div','ip'),chips=el('div','chips2');
+  cfg.pessoas.forEach(n=>{const b=el('button','pill'+(sp.chips.has(n)?' on':''),n);b.type='button';b.onclick=()=>{sp.chips.has(n)?sp.chips.delete(n):sp.chips.add(n);renderPrev()};chips.appendChild(b)});
+  p.appendChild(chips);
+  if(sp.chips.size){
+    const seg=el('div','seg');seg.style.marginTop='10px';
+    [['Igual','igual'],['Valores','valores']].forEach(([t,k])=>{const b=el('button','n'+(sp.mode===k?' on':''),t);b.type='button';b.onclick=()=>{sp.mode=k;renderPrev()};seg.appendChild(b)});
+    p.appendChild(seg);
+    const info=el('div','empty');info.style.marginTop='8px';
+    const upd=()=>{const d=mkDiv(r.valor,[...sp.chips],sp.mode,sp.vals);info.textContent=d.Eu<0?'As partes passam do total.':'Sua parte: '+brl(d.Eu)};
+    if(sp.mode==='valores')[...sp.chips].forEach(o=>{const w=el('div','vr'),inp=document.createElement('input');inp.type='number';inp.inputMode='decimal';inp.step='0.01';inp.min='0';inp.placeholder='0,00';inp.value=sp.vals[o]??'';inp.oninput=()=>{sp.vals[o]=inp.value;upd()};w.append(el('span',null,o),inp);p.appendChild(w)});
+    p.appendChild(info);upd()}
+  return p}
 function renderPrev(){
   const box=$('i-prev');box.textContent='';$('i-res').classList.toggle('hid',!imp.rows.length);if(!imp.rows.length)return;
   imp.rows.forEach(r=>{
     const row=el('div','ir'),cb=document.createElement('input');cb.type='checkbox';cb.checked=r.on;cb.onchange=()=>{r.on=cb.checked;sumPrev()};
-    const m=el('div','m');m.append(el('div',null,r.desc||'(sem descrição)'),el('small',null,r.data.split('-').reverse().join('/')+(r.parcela?' · parcela '+r.parcela:'')+(r.flag?' · '+r.flag:'')));
+    const m=el('div','m');m.append(el('div',null,r.desc||'(sem descrição)'),el('small',null,r.data.split('-').reverse().join('/')+(r.parcela?' · parcela '+r.parcela:'')+(r.flag?' · '+r.flag:'')+(r.sp&&r.sp.chips.size?' · dividido com '+[...r.sp.chips].join(', '):'')));
     const v=el('button','tg '+(r.tipo==='despesa'?'out':'in'),(r.tipo==='despesa'?'− ':'+ ')+brl(r.valor));v.type='button';
     v.onclick=()=>{r.tipo=r.tipo==='despesa'?'receita':'despesa';r.cat=guess(r.desc,r.tipo);renderPrev()};
     const sc=document.createElement('select');opts(sc,r.tipo==='despesa'?Object.keys(cfg.desp):cfg.rec);sc.value=r.cat;sc.onchange=()=>{r.cat=sc.value};
-    row.append(cb,m,v,sc);box.appendChild(row)});
+    const act=el('div','ia');act.appendChild(sc);
+    if(r.tipo==='despesa'&&cfg.pessoas.length){const nb=r.sp?r.sp.chips.size:0,bt=el('button','pill'+(nb?' on':''),nb?'Dividido ('+nb+')':'Dividir');bt.type='button';bt.onclick=()=>{r.open=!r.open;renderPrev()};act.appendChild(bt)}
+    row.append(cb,m,v,act);if(r.open&&r.tipo==='despesa')row.appendChild(splitPanel(r));box.appendChild(row)});
   sumPrev()}
 $('i-all').onchange=()=>{imp.rows.forEach(r=>r.on=$('i-all').checked);renderPrev()};
 $('i-ok').onclick=async()=>{
-  const sel=imp.rows.filter(r=>r.on);if(!sel.length)return;const banco=$('i-banco').value,msgEl=$('i-msg');$('i-ok').disabled=true;
+  const sel=imp.rows.filter(r=>r.on);if(!sel.length)return;const banco=$('i-banco').value,msgEl=$('i-msg');
+  const bad=sel.find(r=>r.sp&&r.sp.chips.size&&mkDiv(r.valor,[...r.sp.chips],r.sp.mode,r.sp.vals).Eu<0);
+  if(bad){msgEl.textContent='A soma das partes passa do total em "'+bad.desc+'".';msgEl.className='err';return}
+  $('i-ok').disabled=true;
   try{for(let k=0;k<sel.length;k+=400){const b=writeBatch(db);
-    sel.slice(k,k+400).forEach(r=>b.set(doc(collection(db,'users',uid,'lancamentos')),{data:r.data,tipo:r.tipo,categoria:r.cat,local:r.desc,valor:Math.round(r.valor*100)/100,modalidade:r.mod,banco,descricao:'Importado: '+(imp.kind==='fatura'?'fatura do cartão':'extrato bancário'),parcela:r.parcela||''}));
+    sel.slice(k,k+400).forEach(r=>b.set(doc(collection(db,'users',uid,'lancamentos')),{data:r.data,tipo:r.tipo,categoria:r.cat,local:r.desc,valor:Math.round(r.valor*100)/100,modalidade:r.mod,banco,descricao:'Importado: '+(imp.kind==='fatura'?'fatura do cartão':'extrato bancário'),parcela:r.parcela||'',pagoPor:'',...(r.sp&&r.sp.chips.size?{div:mkDiv(r.valor,[...r.sp.chips],r.sp.mode,r.sp.vals)}:{})}));
     await b.commit()}
     msgEl.textContent=sel.length+' lançamentos importados.';msgEl.className='in';imp.rows=[];$('i-txt').value='';$('i-file').value='';renderPrev()}
   catch(e){msgEl.textContent='Erro ao importar ('+(e.code||'desconhecido')+'). Confira o Dashboard antes de tentar de novo, pois parte pode ter sido salva.';msgEl.className='err';$('i-ok').disabled=false}
