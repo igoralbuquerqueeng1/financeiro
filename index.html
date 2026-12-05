@@ -103,6 +103,7 @@ input[type=file]{height:auto;padding:10px;font-size:14px}
 
  <section id="t-lan">
   <div class="card"><h2>Novo lançamento</h2>
+   <div id="eb" class="hid" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card2);border-radius:12px;padding:8px 12px;margin-bottom:12px"><span id="et" style="font-size:14px"></span><button id="ec" class="pill" type="button">Cancelar</button></div>
    <div class="seg" style="margin-bottom:10px"><button id="sd" class="d on" type="button">Despesa</button><button id="sr" class="r" type="button">Receita</button></div>
    <div class="g2">
     <div class="w"><label id="lv">Valor (R$)</label><input id="fv" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00"></div>
@@ -221,7 +222,7 @@ const firebaseConfig = {
 
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,collection,doc,onSnapshot,setDoc,writeBatch,deleteDoc} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,collection,doc,onSnapshot,setDoc,writeBatch,deleteDoc,deleteField} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const $=id=>document.getElementById(id);
 const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -250,7 +251,7 @@ const DEF={
 
 let app,auth,db,uid,cfg=JSON.parse(JSON.stringify(DEF)),items=[],tipo='despesa',unsubs=[];
 const F={mes:today().slice(0,7),tipo:'',cat:'',banco:'',mod:'',vis:'mes',ano:new Date().getFullYear()};
-let split={chips:new Set(),mode:'igual',vals:{}},acs=[];const openP=new Set();
+let split={chips:new Set(),mode:'igual',vals:{}},acs=[],editing=null;const openP=new Set();
 
 function msg(t,err){const m=$('msg');m.textContent=t||'';m.className=err?'err':'';m.style.display=t?'block':'none'}
 
@@ -298,7 +299,7 @@ function fillForm(){
   if(!$('fp').options.length)opts($('fp'),Array.from({length:24},(_,i)=>String(i+1)));
   parc();fillImp();fillSplit();
 }
-function parc(){const cr=$('fm').value==='Crédito'&&tipo==='despesa';$('bp').classList.toggle('hid',!cr);if(!cr)$('fp').value='1';$('lv').textContent=cr?'Valor total (R$)':'Valor (R$)'}
+function parc(){const cr=$('fm').value==='Crédito'&&tipo==='despesa'&&!editing;$('bp').classList.toggle('hid',!cr);if(!cr)$('fp').value='1';$('lv').textContent=cr?'Valor total (R$)':'Valor (R$)'}
 function setTipo(t){tipo=t;$('sd').classList.toggle('on',t==='despesa');$('sr').classList.toggle('on',t==='receita');fillForm()}
 $('sd').onclick=()=>setTipo('despesa');$('sr').onclick=()=>setTipo('receita');
 $('fm').onchange=parc;
@@ -308,6 +309,7 @@ $('sv').onclick=async()=>{
   const fe=$('fe');fe.textContent='';fe.className='';
   const total=parseFloat($('fv').value);
   if(!(total>0)){fe.textContent='Informe um valor.';fe.className='err';return}
+  if(editing)return saveEdit(total);
   const n=tipo==='despesa'&&$('fm').value==='Crédito'?parseInt($('fp').value||'1'):1;
   const data=$('fd').value||today();
   const cents=Math.round(total*100),base=Math.floor(cents/n);
@@ -447,7 +449,8 @@ function renderDash(){
     const v=el('b',i.tipo==='receita'?'in':'out',(i.tipo==='receita'?'+ ':'− ')+brl(mine(i)));
     const x=el('button','x','×');x.type='button';x.setAttribute('aria-label','Excluir');
     x.onclick=()=>delLan(i);
-    row.append(m,v,x);ls.appendChild(row)});
+    const ed=el('button','x','✎');ed.type='button';ed.setAttribute('aria-label','Editar');ed.onclick=()=>startEdit(i);
+    row.append(m,v,ed,x);ls.appendChild(row)});
 }
 
 /* ---------- Cadastros ---------- */
@@ -475,6 +478,37 @@ function edit(op,name){
 $('c-tipo').onchange=renderCad;
 $('c-add').onclick=()=>{const v=$('c-new').value.trim();$('c-new').value='';edit('add',v)};
 $('c-new').onkeydown=e=>{if(e.key==='Enter')$('c-add').click()};
+
+/* ---------- Editar lançamento ---------- */
+function setSel(sel,val){if(!val)return;if(![...sel.options].some(o=>o.value===val)){const o=el('option',null,val);o.value=val;sel.appendChild(o)}sel.value=val}
+function endEdit(){editing=null;$('eb').classList.add('hid');$('sv').textContent='Salvar';$('fv').value='';$('fl').value='';$('fx').value='';$('fd').value=today();
+  split={chips:new Set(),mode:'igual',vals:{}};$('fq').value='Eu';fillSplit();parc()}
+$('ec').onclick=()=>{endEdit();$('fe').textContent=''};
+function startEdit(i){
+  editing=i;document.querySelector('nav button[data-t="lan"]').click();
+  split={chips:new Set(),mode:'igual',vals:{}};
+  if(i.div){const ks=Object.keys(i.div).filter(k=>k!=='Eu');ks.forEach(k=>{split.chips.add(k);split.vals[k]=String(i.div[k])});
+    split.mode=ks.length&&ks.every(k=>Math.abs(i.div[k]-i.div.Eu)<=0.02*ks.length+0.01)?'igual':'valores'}
+  setTipo(i.tipo);
+  setSel($('fc'),i.categoria);setSel($('fm'),i.modalidade);setSel($('fb'),i.banco);
+  $('fv').value=i.valor;$('fd').value=i.data;$('fl').value=i.local||'';$('fx').value=i.descricao||'';
+  setSel($('fq'),i.pagoPor||'Eu');renderVals();parc();
+  $('et').textContent='Editando lançamento de '+i.data.split('-').reverse().join('/')+(i.parcela?' (parcela '+i.parcela+')':'');
+  $('eb').classList.remove('hid');$('sv').textContent='Atualizar';$('fe').textContent='';window.scrollTo(0,0)}
+async function saveEdit(total){
+  const fe=$('fe'),i=editing,q=tipo==='despesa'?$('fq').value:'Eu',dv=tipo==='despesa'?calcDiv(total):null;
+  if(dv&&dv.Eu<0){fe.textContent='A soma das partes passa do total.';fe.className='err';return}
+  const base={tipo,categoria:$('fc').value,local:$('fl').value.trim(),modalidade:$('fm').value,banco:q==='Eu'?$('fb').value:'',descricao:$('fx').value.trim(),pagoPor:q==='Eu'?'':q};
+  const sb=sibsOf(i);let all=false;
+  if(sb.length){const r=await ask('Editar parcela','Esta compra tem '+(sb.length+1)+' parcelas. Aplicar as mudanças a quais? (Valor e data mudam só nesta parcela.)',[['Só esta parcela','one'],['Todas as '+(sb.length+1)+' parcelas','all'],['Cancelar',null,'ghost']]);
+    if(!r)return;all=r==='all'}
+  $('sv').disabled=true;
+  try{const b=writeBatch(db),ref=id=>doc(db,'users',uid,'lancamentos',id);
+    b.update(ref(i.id),Object.assign({},base,{data:$('fd').value||i.data,valor:Math.round(total*100)/100,div:dv||deleteField()}));
+    if(all)sb.forEach(j=>b.update(ref(j.id),Object.assign({},base,{div:dv?scaleDiv(dv,j.valor,total):deleteField()})));
+    await b.commit();endEdit();fe.textContent='Lançamento atualizado.';fe.className='in'}
+  catch(e){fe.textContent='Não foi possível atualizar ('+(e.code||'erro')+').';fe.className='err'}
+  $('sv').disabled=false}
 
 /* ---------- Excluir (com parcelas) ---------- */
 function sibsOf(i){
@@ -522,7 +556,7 @@ function renderAce(){
         const v=el('div','rt');v.append(el('b',e.dl>0?'in':'out',(e.dl>0?'+ ':'− ')+brl(Math.abs(e.dl))),el('small',null,'saldo '+brl(e.run)));
         row.append(m,v);
         if(e.ac){const x=el('button','x','×');x.type='button';x.onclick=async()=>{if(!confirm('Excluir este acerto?'))return;try{await deleteDoc(doc(db,'users',uid,'acertos',e.ac))}catch(_){msg('Não foi possível excluir.',true)}};row.appendChild(x)}
-        if(e.it){const x=el('button','x','×');x.type='button';x.onclick=()=>delLan(e.it);row.appendChild(x)}
+        if(e.it){const ed=el('button','x','✎');ed.type='button';ed.onclick=()=>startEdit(e.it);row.appendChild(ed);const x=el('button','x','×');x.type='button';x.onclick=()=>delLan(e.it);row.appendChild(x)}
         lst.appendChild(row)});
       card.appendChild(lst);
       if(bal!==0||ev.length){
@@ -594,7 +628,17 @@ const KW=[['Alimentação','ifood|restaurante|lanchonete|padaria|mercado|superme
 ['Viagem','hotel|airbnb|booking|latam|decolar'],
 ['Animais','petz|cobasi|petshop|pet shop|veterin'],
 ['Investimento','corretora|tesouro|rico invest|xp invest']];
-function guess(desc,tipo){const t=norm(desc);
+const STOP=new Set(['compra','debito','credito','pix','enviado','recebido','transferencia','pagamento','parcela','loja','ltda','pag','com','para','cartao','fatura','online','brasil']);
+function keyOf(t){return norm(t).replace(/\d+/g,' ').split(/[^a-z]+/).filter(w=>w.length>=3&&!STOP.has(w))}
+function guessHist(desc,tipo){
+  const k=keyOf(desc);if(!k.length)return null;const ks=k.join(' '),votes={};
+  items.forEach(i=>{if(i.tipo!==tipo||!i.local)return;const k2=keyOf(i.local);if(!k2.length)return;let w=0;
+    if(k2.join(' ')===ks)w=3;
+    else{const c=k.filter(x=>x.length>=4&&k2.includes(x)).length;if(c)w=c>1?2:1;
+      else if(k.some(x=>k2.some(y=>x.length>=4&&y.length>=4&&(x.includes(y)||y.includes(x)))))w=1}
+    if(w)votes[i.categoria]=(votes[i.categoria]||0)+w});
+  const e=Object.entries(votes).sort((a,b)=>b[1]-a[1]);return e.length?e[0][0]:null}
+function guess(desc,tipo){const h=guessHist(desc,tipo);if(h&&(tipo==='receita'?cfg.rec:Object.keys(cfg.desp)).includes(h))return h;const t=norm(desc);
   if(tipo==='receita')return (/salario|folha/.test(t)&&cfg.rec.includes('Salário'))?'Salário':(cfg.rec.includes('Outra receita')?'Outra receita':cfg.rec[0]);
   const ks=Object.keys(cfg.desp);for(const[c,re]of KW)if(ks.includes(c)&&new RegExp(re).test(t))return c;
   return ks.includes('Outra despesa')?'Outra despesa':ks[0]}
@@ -664,7 +708,9 @@ function renderPrev(){
     const m=el('div','m');m.append(el('div',null,r.desc||'(sem descrição)'),el('small',null,r.data.split('-').reverse().join('/')+(r.parcela?' · parcela '+r.parcela:'')+(r.flag?' · '+r.flag:'')+(r.sp&&r.sp.chips.size?' · dividido com '+[...r.sp.chips].join(', '):'')));
     const v=el('button','tg '+(r.tipo==='despesa'?'out':'in'),(r.tipo==='despesa'?'− ':'+ ')+brl(r.valor));v.type='button';
     v.onclick=()=>{r.tipo=r.tipo==='despesa'?'receita':'despesa';r.cat=guess(r.desc,r.tipo);renderPrev()};
-    const sc=document.createElement('select');opts(sc,r.tipo==='despesa'?Object.keys(cfg.desp):cfg.rec);sc.value=r.cat;sc.onchange=()=>{r.cat=sc.value};
+    const sc=document.createElement('select');opts(sc,r.tipo==='despesa'?Object.keys(cfg.desp):cfg.rec);sc.value=r.cat;sc.onchange=()=>{r.cat=sc.value;r.man=true;const k=keyOf(r.desc).join(' ');let c=0;
+      if(k)imp.rows.forEach(o=>{if(o!==r&&!o.man&&o.tipo===r.tipo&&keyOf(o.desc).join(' ')===k&&o.cat!==r.cat){o.cat=r.cat;c++}});
+      if(c){$('i-msg').textContent='Apliquei "'+r.cat+'" a mais '+c+' linha(s) do mesmo estabelecimento.';$('i-msg').className='';renderPrev()}};
     const act=el('div','ia');act.appendChild(sc);
     if(r.tipo==='despesa'&&cfg.pessoas.length){const nb=r.sp?r.sp.chips.size:0,bt=el('button','pill'+(nb?' on':''),nb?'Dividido ('+nb+')':'Dividir');bt.type='button';bt.onclick=()=>{r.open=!r.open;renderPrev()};act.appendChild(bt)}
     row.append(cb,m,v,act);if(r.open&&r.tipo==='despesa')row.appendChild(splitPanel(r));box.appendChild(row)});
